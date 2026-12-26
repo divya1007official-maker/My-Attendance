@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Work Attendance</title>
+<meta name="claude:search" content="A work attendance tracker. Mark each day with a shift, week off, CL, PL, C-off or national holiday, browse past months on a calendar.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f1;--card:#fff;--ink:#15302f;--mute:#566d6b;--line:#cfdcda;--o:#17705f;--h:#3557b7;--l:#b4442f;--y:#7a5a9e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1c1c;--card:#172828;--ink:#e6f0ee;--mute:#9db5b2;--line:#2d4544;--o:#1f8a75;--h:#4a6fd6;--l:#c95540;--y:#8d6cb4}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0f1c1c;--card:#172828;--ink:#e6f0ee;--mute:#9db5b2;--line:#2d4544;--o:#1f8a75;--h:#4a6fd6;--l:#c95540;--y:#8d6cb4}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 'Bricolage Grotesque',system-ui,sans-serif}
+main{max-width:30rem;margin:auto;padding:1rem}h1{font-size:1.9rem;margin:.3rem 0}h2{font-size:1.1rem;margin:0}
+p{margin:.3rem 0;color:var(--mute)}section{background:var(--card);border-radius:14px;padding:1rem;margin-top:.8rem}
+button,input{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.55rem;min-height:2.7rem}
+button{cursor:pointer}button:disabled{opacity:.5}:focus-visible{outline:3px solid var(--h)}
+.marks{display:grid;grid-template-columns:repeat(3,1fr);gap:.5rem;margin-top:.6rem}
+.on,.d.on{color:#fff;border-color:transparent}
+.M{--s:#17705f}.A{--s:#a3590f}.N{--s:#34478f}.G{--s:#2d6f91}.WO{--s:#5d6b6a}.CL{--s:#b4442f}.PL{--s:#9c3566}.CO{--s:#7a5a9e}.NH{--s:#5f7022}.d small{display:block;font-size:.65rem;line-height:1}button.on{background:var(--s);font-weight:700}
+.row{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin-top:.6rem;text-align:center}
+.d{padding:0;min-width:0}.d.sel{outline:3px solid var(--ink)}
+[hidden]{display:none}
+</style></head><body><main>
+<h1>Work attendance</h1>
+<p id="status" role="status">Loading your records…</p>
+<section><h2 id="dayTitle"></h2><div class="marks" id="marks"></div></section>
+<section><div class="row"><button id="prev" aria-label="Previous pay cycle">‹</button><h2 id="month"></h2><button id="next" aria-label="Next pay cycle">›</button></div>
+<div class="grid" id="cal"></div><h2 style="margin-top:1rem">Pay cycle summary</h2><div id="sum"></div></section>
+<section><h2>My earnings</h2><div class="row"><label for="sal">Monthly salary (₹)</label><input type="number" id="sal" min="0" inputmode="numeric" style="width:8rem" disabled></div><p id="rate"></p><div class="row"><span id="pres"></span><strong id="earn"></strong></div><div class="row"><span id="otl"></span><strong id="otp"></strong></div><div class="row" style="margin-top:.5rem;border-top:1px solid var(--line);padding-top:.5rem"><span>Total earnings</span><strong id="total" style="font-size:1.5rem"></strong></div></section>
+</main><script>
+const $=id=>document.getElementById(id),NAMES={M:'A shift',A:'B shift',N:'C shift',G:'General',WO:'Week off',CL:'CL',PL:'PL',CO:'C-off',NH:'National Holiday'},OLD={O:'G',H:'G',Y:'NH'};
+const SHIFTS=['M','A','N','G'],parts=k=>days[k]?days[k].split(','):[];
+const key=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+let days={},salary=0,sel=key(new Date()),view=new Date(),ready=false,col=null;
+view=new Date(view.getFullYear(),view.getMonth()-(view.getDate()<19?1:0),19);
+function render(){
+ const today=key(new Date()),now=new Date();
+ $('dayTitle').textContent=(sel===today?'Today, ':'')+new Date(sel+'T00:00').toLocaleDateString(undefined,{weekday:'short',day:'numeric',month:'short'});
+ $('marks').replaceChildren(...Object.keys(NAMES).map(k=>{const b=document.createElement('button');b.textContent=NAMES[k];const on=parts(sel).includes(k);b.className=k+(on?' on':'');b.setAttribute('aria-pressed',on);b.disabled=!ready;b.onclick=()=>mark(k);return b}));
+ const fmt=d=>d.toLocaleDateString('en-IN',{day:'numeric',month:'short'}),end=new Date(view.getFullYear(),view.getMonth()+1,18);
+ $('month').textContent=fmt(view)+' – '+fmt(end)+' '+end.getFullYear();
+ const cells=['Mo','Tu','We','Th','Fr','Sa','Su'].map(t=>Object.assign(document.createElement('span'),{textContent:t}));
+ for(let i=(view.getDay()+6)%7;i>0;i--)cells.push(document.createElement('span'));
+ const n=Object.fromEntries(Object.keys(NAMES).map(k=>[k,0])),last=new Date(view.getFullYear(),view.getMonth()+1,0).getDate();
+ for(let i=1;i<=last;i++){const dt=new Date(view.getFullYear(),view.getMonth(),18+i),k=key(dt),p=parts(k),s=p[0],b=document.createElement('button');
+  p.forEach(c=>{if(n[c]!==undefined)n[c]++});if(p.some(c=>NAMES[c]))n.paid=(n.paid||0)+1;const w=p.filter(c=>SHIFTS.includes(c)).length;if(w)n.present=(n.present||0)+1;if(w>1||(w&&p.includes('NH')))n.ot=(n.ot||0)+1;
+  b.textContent=dt.getDate();if(NAMES[s])b.append(Object.assign(document.createElement('small'),{textContent:p.map(c=>({M:'A',A:'B',N:'C'})[c]||c).join('+')}));b.className='d'+(s?' on '+s:'')+(k===sel?' sel':'');b.setAttribute('aria-label',k+' '+(p.map(c=>NAMES[c]).join(' and ')||'not marked'));b.onclick=()=>{sel=k;render()};cells.push(b)}
+ $('cal').replaceChildren(...cells);
+ $('sum').replaceChildren(...[['Days present',n.present||0],['Week off days',n.WO],['CL days',n.CL],['PL days',n.PL],['OT days',n.ot||0],['C-off days',n.CO],['National Holiday days',n.NH]].map(([t,v])=>{const r=document.createElement('div');r.className='row';r.append(Object.assign(document.createElement('span'),{textContent:t}),Object.assign(document.createElement('strong'),{textContent:v}));return r}));
+ const money=v=>v.toLocaleString('en-IN',{style:'currency',currency:'INR'}),pd=n.paid||0;
+ $('sal').disabled=!ready;if(document.activeElement!==$('sal'))$('sal').value=salary||'';
+ $('rate').textContent='Per day: '+money(salary/last)+' ('+last+' days in this pay cycle)';
+ $('pres').textContent='Earned for '+pd+' paid days';$('earn').textContent=money(salary*pd/last);
+ const od=n.ot||0,OT_RATE=2308.4;$('otl').textContent='OT: '+od+' days × '+money(OT_RATE);$('otp').textContent=money(od*OT_RATE);$('total').textContent=money(salary*pd/last+od*OT_RATE);
+}
+async function save(id,data){
+ try{
+  if(col){data?await col.doc(id).set(data):await col.doc(id).delete()}
+  else localStorage.setItem('att',JSON.stringify({days,salary}));
+  $('status').textContent=col?'Saved':'Saved on this device only';
+ }catch(e){$('status').textContent='That change didn’t save. Tap it again.'}
+}
+function mark(k){
+ let p=parts(sel);
+ if(p.includes(k))p=p.filter(c=>c!==k);
+ else if(k==='NH')p=[...p.filter(c=>SHIFTS.includes(c)),k];
+ else if(!SHIFTS.includes(k))p=[k];
+ else{p=p.filter(c=>SHIFTS.includes(c)||c==='NH');
+  if(p.filter(c=>c!=='NH').length>1){$('status').textContent='Two shifts at most. Tap a selected one to remove it.';$('status').scrollIntoView({block:'nearest'});return}
+  p.push(k);p.sort((a,b)=>(a==='NH')-(b==='NH'))}
+ if(p.length){days[sel]=p.join(',');render();save(sel,{s:days[sel]})}
+ else{delete days[sel];render();save(sel,null)}
+}
+$('sal').onchange=e=>{salary=Math.max(0,Number(e.target.value)||0);render();save('settings',{salary})};
+$('prev').onclick=()=>{view.setMonth(view.getMonth()-1);render()};
+$('next').onclick=()=>{view.setMonth(view.getMonth()+1);render()};
+function local(){
+ days={"2026-11-19": "A", "2026-11-20": "WO", "2026-11-21": "WO", "2026-11-22": "M,A", "2026-11-23": "M", "2026-11-24": "A", "2026-11-25": "A", "2026-11-26": "N", "2026-11-27": "WO", "2026-11-28": "A", "2026-11-29": "M,A", "2026-11-30": "M", "2026-12-01": "M", "2026-12-02": "M", "2026-12-03": "WO", "2026-12-04": "A,N", "2026-12-05": "N", "2026-12-06": "N", "2026-12-07": "N", "2026-12-08": "N", "2026-12-09": "N", "2026-12-10": "N", "2026-12-11": "WO", "2026-12-12": "A", "2026-12-13": "M", "2026-12-14": "A", "2026-12-15": "A", "2026-12-16": "M,A", "2026-12-17": "CL", "2026-12-18": "WO", "2026-12-19": "M,A", "2026-12-20": "M", "2026-12-21": "A", "2026-12-22": "A", "2026-12-23": "A", "2026-12-24": "WO", "2026-12-25": "N,NH", "2026-12-26": "A,N"};salary=27269;
+ try{const v=JSON.parse(localStorage.getItem('att'));if(v){days=v.days||{};for(const k in days)days[k]=OLD[days[k]]||days[k];salary=v.salary||0}}catch(e){}
+ ready=true;$('status').textContent='Records stay on this device only';render();
+}
+async function start(){
+ render();
+ if(!window.claude?.use)return local();
+ const slow=setTimeout(()=>{$('status').textContent='Still loading. Check your connection.'},10000);
+ const [db,user]=await Promise.all([claude.use('db'),claude.use('user')]);
+ const id=user&&await user.id();
+ if(!db||!id){clearTimeout(slow);return local()}
+ col=db.collection('data/users/'+id);
+ col.onSnapshot(q=>{clearTimeout(slow);days={};
+  q.docs.forEach(d=>{const v=d.data();if(d.id==='settings'){salary=v.salary||0}else days[d.id]=OLD[v.s]||v.s});
+  ready=true;$('status').textContent='Your records are private to you';render()},
+  ()=>{clearTimeout(slow);$('status').textContent='Couldn’t load your records. Reopen the app.'});
+}
+start();
+</script></body></html>
